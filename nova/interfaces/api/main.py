@@ -1,0 +1,60 @@
+import logging
+import uuid
+from contextlib import asynccontextmanager
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from nova.application.command_service import CommandService
+from nova.config import get_settings
+from nova.domain.schemas import CommandRequest, CommandResponse
+from nova.infrastructure.audit import AuditRepository
+from nova.infrastructure.model_router import HybridModelRouter
+from nova.interfaces.api.dependencies import verify_api_key
+
+settings = get_settings()
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger("nova.api")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    audit = AuditRepository(settings.database_path)
+    router = HybridModelRouter(settings)
+    app.state.audit = audit
+    app.state.command_service = CommandService(router, audit)
+    logger.info("NOVA started env=%s provider=%s phase=1", settings.env, settings.model_provider)
+    yield
+    logger.info("NOVA shutdown")
+
+app = FastAPI(title="NOVA Personal AI", version="0.2.0", description="Production-oriented personal AI platform; Phase 1 is planning-only.", lifespan=lifespan)
+origins = [x.strip() for x in settings.cors_origins.split(",") if x.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Content-Type", "X-NOVA-API-Key", "X-Request-ID"])
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    supplied = request.headers.get("X-Request-ID", "")
+    valid = supplied[:80] if supplied and all(c.isalnum() or c in "-_." for c in supplied) else str(uuid.uuid4())
+    request.state.request_id = valid
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = valid
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+@app.get("/health")
+async def health():
+    return {"status": "healthy", "app": settings.app_name, "environment": settings.env, "provider": settings.model_provider, "phase": 1, "tool_execution_enabled": False}
+
+@app.post("/api/v1/commands", response_model=CommandResponse)
+async def submit_command(payload: CommandRequest, request: Request, _: bool = Depends(verify_api_key)):
+    try:
+        return await request.app.state.command_service.handle(payload, request.state.request_id)
+    except (RuntimeError, ValueError) as exc:
+        logger.warning("Planning rejected request_id=%s reason=%s", request.state.request_id, exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Planning failed request_id=%s", request.state.request_id)
+        raise HTTPException(status_code=502, detail="Planning provider failed; use request ID to inspect server logs") from exc
+
+@app.get("/api/v1/audit")
+async def get_audit(request: Request, limit: int = 20, _: bool = Depends(verify_api_key)):
+    if not 1 <= limit <= 100: raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
+    return {"items": await __import__("asyncio").to_thread(request.app.state.audit.recent, limit)}
