@@ -3,7 +3,10 @@ import json
 
 import pytest
 
-from nova.application.command_service import CommandService
+from nova.application.command_service import (
+    CommandService,
+    AuditPersistenceError,
+)
 from nova.config import Settings
 from nova.domain.schemas import (
     AutonomyMode,
@@ -66,9 +69,7 @@ class SensitiveTestRouter:
 
 class SensitiveTestAudit(AuditRepository):
     def record(self, **kwargs):
-        # Capture the policy reasons for this test.
         self.captured_policy_reasons = kwargs["policy_reasons"]
-
         return super().record(**kwargs)
 
 
@@ -99,11 +100,9 @@ async def test_sensitive_data_is_redacted_before_audit(tmp_path):
 
     record = records[0]
 
-    # Verify original command was redacted in SQLite.
     assert "commandSecret123" not in record["command_text"]
     assert "[REDACTED]" in record["command_text"]
 
-    # Verify the generated plan was redacted in SQLite.
     stored_plan = json.loads(record["plan_json"])
 
     assert "objectiveSecret123" not in record["plan_json"]
@@ -114,14 +113,37 @@ async def test_sensitive_data_is_redacted_before_audit(tmp_path):
         == "Research using api_key=[REDACTED]"
     )
 
-    # Verify the original response plan remains unchanged.
     assert "objectiveSecret123" in result.plan.objective
     assert "actionSecret123" in result.plan.actions[0].description
 
-    # Verify policy reasons were passed through the sanitizer.
     assert isinstance(audit.captured_policy_reasons, list)
     assert all(
         "[REDACTED]" in reason
         for reason in audit.captured_policy_reasons
         if "Secret" in reason
     )
+
+
+class FailingAudit:
+    def record(self, **kwargs):
+        raise RuntimeError("Simulated database failure")
+
+
+@pytest.mark.asyncio
+async def test_audit_failure_prevents_successful_command_response():
+    service = CommandService(
+        SensitiveTestRouter(),
+        FailingAudit(),
+    )
+
+    request = CommandRequest(
+        command="Research AI agent frameworks",
+        autonomy=AutonomyMode.mixed,
+    )
+
+    with pytest.raises(
+        AuditPersistenceError,
+        match="Failed to persist command audit record",
+    ):
+        await service.handle(request, "req-audit-failure")
+

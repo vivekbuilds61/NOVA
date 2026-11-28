@@ -10,28 +10,28 @@ from nova.application.redaction import (
 from nova.domain.schemas import CommandResponse
 
 
+class AuditPersistenceError(Exception):
+    """Raised when NOVA cannot persist a command audit record."""
+
+
 class CommandService:
     def __init__(self, router, audit):
         self.router = router
         self.audit = audit
 
     async def handle(self, request, request_id):
-        # Generate a unique command ID.
         command_id = str(uuid4())
 
-        # Generate an execution plan using the configured model.
         plan = await self.router.create_plan(
             request.command,
             request.context,
         )
 
-        # Evaluate the plan against NOVA's security policies.
         plan, reasons = evaluate_plan(
             plan,
             request.autonomy,
         )
 
-        # Determine whether human approval is required.
         approval = any(
             action.requires_approval
             for action in plan.actions
@@ -43,7 +43,6 @@ class CommandService:
             else "planned"
         )
 
-        # Create sanitized copies for audit storage.
         audit_plan = redact_sensitive_data(
             plan.model_dump(mode="json")
         )
@@ -56,19 +55,23 @@ class CommandService:
             request.command
         )
 
-        # Store the sanitized audit record.
-        audit_id = await asyncio.to_thread(
-            self.audit.record,
-            command_id=command_id,
-            request_id=request_id,
-            command_text=audit_command,
-            provider=self.router.provider_name,
-            status=status,
-            plan=audit_plan,
-            policy_reasons=audit_policy_reasons,
-        )
+        # Persist the audit record. Fail closed if this fails.
+        try:
+            audit_id = await asyncio.to_thread(
+                self.audit.record,
+                command_id=command_id,
+                request_id=request_id,
+                command_text=audit_command,
+                provider=self.router.provider_name,
+                status=status,
+                plan=audit_plan,
+                policy_reasons=audit_policy_reasons,
+            )
+        except Exception as exc:
+            raise AuditPersistenceError(
+                "Failed to persist command audit record."
+            ) from exc
 
-        # Return the original execution plan.
         return CommandResponse(
             command_id=command_id,
             request_id=request_id,
