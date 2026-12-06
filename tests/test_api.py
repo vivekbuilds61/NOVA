@@ -33,6 +33,16 @@ class TestRouter:
         )
 
 
+class SecretFailingRouter:
+    provider_name = "mock"
+
+    async def create_plan(self, command, context):
+        raise RuntimeError(
+            "Internal credential leaked: NOVA_SECRET_TEST_987"
+        )
+
+
+
 class FailingAudit:
     def record(self, **kwargs):
         raise RuntimeError("Simulated SQLite database failure")
@@ -140,3 +150,34 @@ def test_audit_retrieval_failure_returns_http_503(api_client):
     }
 
     assert "Simulated database unavailable" not in response.text
+
+
+def test_planning_exception_does_not_leak_internal_details(
+    api_client,
+):
+    app.state.command_service = CommandService(
+        SecretFailingRouter(),
+        app.state.audit,
+    )
+
+    response = api_client.post(
+        "/api/v1/commands",
+        json={
+            "command": "Research AI agent frameworks",
+            "autonomy": "mixed",
+            "context": {},
+        },
+    )
+
+    assert response.status_code == 503
+
+    assert response.json() == {
+        "detail": (
+            "Request could not be processed. "
+            "Please review it and retry."
+        )
+    }
+
+    assert "NOVA_SECRET_TEST_987" not in response.text
+    assert "Internal credential leaked" not in response.text
+

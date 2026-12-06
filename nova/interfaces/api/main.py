@@ -1,3 +1,4 @@
+
 import sqlite3
 import logging
 import uuid
@@ -58,6 +59,7 @@ app = FastAPI(
 )
 
 
+# CORS configuration
 origins = [
     origin.strip()
     for origin in settings.cors_origins.split(",")
@@ -77,13 +79,15 @@ app.add_middleware(
 )
 
 
+# Request context and security headers
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     supplied = request.headers.get("X-Request-ID", "")
 
     valid = (
         supplied[:80]
-        if supplied and all(
+        if supplied
+        and all(
             char.isalnum() or char in "-_."
             for char in supplied
         )
@@ -101,6 +105,7 @@ async def request_context(request: Request, call_next):
     return response
 
 
+# Public health endpoint
 @app.get("/health")
 async def health():
     return {
@@ -113,6 +118,7 @@ async def health():
     }
 
 
+# Protected command endpoint
 @app.post(
     "/api/v1/commands",
     response_model=CommandResponse,
@@ -144,14 +150,16 @@ async def submit_command(
 
     except (RuntimeError, ValueError) as exc:
         logger.warning(
-            "Planning rejected request_id=%s reason=%s",
+            "Planning rejected request_id=%s",
             request.state.request_id,
-            exc,
         )
 
         raise HTTPException(
             status_code=503,
-            detail=str(exc),
+            detail=(
+                "Request could not be processed. "
+                "Please review it and retry."
+            ),
         ) from exc
 
     except Exception as exc:
@@ -169,7 +177,7 @@ async def submit_command(
         ) from exc
 
 
-
+# Protected audit endpoint
 @app.get("/api/v1/audit")
 async def get_audit(
     request: Request,
@@ -213,5 +221,3 @@ async def get_audit(
             status_code=503,
             detail="Audit records are temporarily unavailable.",
         )
-
-
