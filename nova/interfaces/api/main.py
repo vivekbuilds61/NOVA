@@ -3,6 +3,7 @@ import sqlite3
 import logging
 import uuid
 import asyncio
+
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -15,7 +16,10 @@ from nova.application.command_service import (
 from nova.config import get_settings
 from nova.domain.schemas import CommandRequest, CommandResponse
 from nova.infrastructure.audit import AuditRepository
-from nova.infrastructure.model_router import HybridModelRouter
+from nova.infrastructure.model_router import (
+    HybridModelRouter,
+    ModelProviderTimeoutError,
+)
 from nova.interfaces.api.dependencies import verify_api_key
 from nova.interfaces.api.middleware import RequestBodyLimitMiddleware
 
@@ -152,6 +156,23 @@ async def submit_command(
             status_code=503,
             detail=(
                 "Command could not be safely recorded. "
+                "Please retry later."
+            ),
+        ) from exc
+
+    except (
+        ModelProviderTimeoutError,
+        TimeoutError,
+    ) as exc:
+        logger.warning(
+            "Model provider timed out request_id=%s",
+            request.state.request_id,
+        )
+
+        raise HTTPException(
+            status_code=504,
+            detail=(
+                "Model provider timed out. "
                 "Please retry later."
             ),
         ) from exc

@@ -41,6 +41,12 @@ class SecretFailingRouter:
             "Internal credential leaked: NOVA_SECRET_TEST_987"
         )
 
+class TimeoutRouter:
+    provider_name = "mock"
+
+    async def create_plan(self, command, context):
+        raise TimeoutError("Provider request timed out")
+
 
 
 class FailingAudit:
@@ -203,3 +209,27 @@ def test_oversized_request_body_returns_http_413(api_client):
     assert response.headers.get("X-Request-ID")
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Cache-Control"] == "no-store"
+
+
+
+
+def test_model_provider_timeout_returns_http_504(api_client):
+    app.state.command_service = CommandService(
+        TimeoutRouter(),
+        app.state.audit,
+    )
+
+    response = api_client.post(
+        "/api/v1/commands",
+        json={
+            "command": "Research AI agent frameworks",
+            "autonomy": "mixed",
+            "context": {},
+        },
+    )
+
+    assert response.status_code == 504
+
+    assert response.json() == {
+        "detail": "Model provider timed out. Please retry later."
+    }
