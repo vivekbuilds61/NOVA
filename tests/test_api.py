@@ -181,3 +181,25 @@ def test_planning_exception_does_not_leak_internal_details(
     assert "NOVA_SECRET_TEST_987" not in response.text
     assert "Internal credential leaked" not in response.text
 
+
+def test_oversized_request_body_returns_http_413(api_client):
+    oversized_command = "x" * (1024 * 1024)
+
+    response = api_client.post(
+        "/api/v1/commands",
+        json={
+            "command": oversized_command,
+            "autonomy": "mixed",
+            "context": {},
+        },
+    )
+
+    assert response.status_code == 413
+
+    assert response.json() == {
+        "detail": "Request body exceeds the 1 MiB limit."
+    }
+
+    assert response.headers.get("X-Request-ID")
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Cache-Control"] == "no-store"

@@ -17,6 +17,7 @@ from nova.domain.schemas import CommandRequest, CommandResponse
 from nova.infrastructure.audit import AuditRepository
 from nova.infrastructure.model_router import HybridModelRouter
 from nova.interfaces.api.dependencies import verify_api_key
+from nova.interfaces.api.middleware import RequestBodyLimitMiddleware
 
 
 settings = get_settings()
@@ -76,6 +77,13 @@ app.add_middleware(
         "X-NOVA-API-Key",
         "X-Request-ID",
     ],
+)
+
+
+# Request body size limit: maximum 1 MiB
+app.add_middleware(
+    RequestBodyLimitMiddleware,
+    max_body_size=1024 * 1024,
 )
 
 
