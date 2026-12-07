@@ -1,4 +1,5 @@
 
+import math
 from functools import lru_cache
 
 from pydantic import (
@@ -65,7 +66,16 @@ class Settings(BaseSettings):
 
         return value
 
-    
+    @field_validator("model_timeout_seconds")
+    @classmethod
+    def valid_model_timeout(cls, value: float) -> float:
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(
+                "NOVA_MODEL_TIMEOUT_SECONDS must be a positive finite number"
+            )
+
+        return value
+
     @model_validator(mode="after")
     def secure_production(self):
         if self.env == "production":
@@ -102,9 +112,7 @@ class Settings(BaseSettings):
 
         return self
 
-from functools import lru_cache
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-

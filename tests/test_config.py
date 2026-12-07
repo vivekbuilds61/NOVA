@@ -42,3 +42,35 @@ def test_production_rejects_short_api_key():
 def test_tool_execution_is_disabled():
     with pytest.raises(ValidationError):
         Settings(enable_tool_execution=True, _env_file=None)
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [
+        0,
+        -1,
+        -0.5,
+        float("inf"),
+        float("-inf"),
+        float("nan"),
+    ],
+)
+def test_model_timeout_rejects_invalid_values(timeout):
+    with pytest.raises(ValidationError):
+        Settings(
+            model_timeout_seconds=timeout,
+            _env_file=None,
+        )
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [0.1, 10, 45.0, 120.0],
+)
+def test_model_timeout_accepts_valid_values(timeout):
+    settings = Settings(
+        model_timeout_seconds=timeout,
+        _env_file=None,
+    )
+
+    assert settings.model_timeout_seconds == timeout
