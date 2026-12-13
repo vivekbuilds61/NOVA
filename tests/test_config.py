@@ -74,3 +74,34 @@ def test_model_timeout_accepts_valid_values(timeout):
     )
 
     assert settings.model_timeout_seconds == timeout
+
+
+def test_model_max_retries_default():
+    settings = Settings(_env_file=None)
+
+    assert settings.model_max_retries == 2
+
+
+@pytest.mark.parametrize(
+    "retries",
+    [-1, 3, 10],
+)
+def test_model_max_retries_rejects_invalid_values(retries):
+    with pytest.raises(ValidationError):
+        Settings(
+            model_max_retries=retries,
+            _env_file=None,
+        )
+
+
+@pytest.mark.parametrize(
+    "retries",
+    [0, 1, 2],
+)
+def test_model_max_retries_accepts_valid_values(retries):
+    settings = Settings(
+        model_max_retries=retries,
+        _env_file=None,
+    )
+
+    assert settings.model_max_retries == retries

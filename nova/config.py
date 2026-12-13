@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:7b"
 
     model_timeout_seconds: float = 45.0
+    model_max_retries: int = 2
+
     enable_tool_execution: bool = False
 
     model_config = SettingsConfigDict(
@@ -72,6 +74,16 @@ class Settings(BaseSettings):
         if not math.isfinite(value) or value <= 0:
             raise ValueError(
                 "NOVA_MODEL_TIMEOUT_SECONDS must be a positive finite number"
+            )
+
+        return value
+
+    @field_validator("model_max_retries")
+    @classmethod
+    def valid_model_max_retries(cls, value: int) -> int:
+        if isinstance(value, bool) or value < 0 or value > 2:
+            raise ValueError(
+                "NOVA_MODEL_MAX_RETRIES must be between 0 and 2"
             )
 
         return value

@@ -1,8 +1,8 @@
 
-import sqlite3
-import logging
-import uuid
 import asyncio
+import logging
+import sqlite3
+import uuid
 
 from contextlib import asynccontextmanager
 
@@ -19,6 +19,7 @@ from nova.infrastructure.audit import AuditRepository
 from nova.infrastructure.model_router import (
     HybridModelRouter,
     ModelProviderTimeoutError,
+    ModelProviderUnavailableError,
 )
 from nova.interfaces.api.dependencies import verify_api_key
 from nova.interfaces.api.middleware import RequestBodyLimitMiddleware
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI):
     audit = AuditRepository(settings.database_path)
     router = HybridModelRouter(settings)
 
+    app.state.settings = settings
     app.state.audit = audit
     app.state.command_service = CommandService(router, audit)
 
@@ -177,6 +179,20 @@ async def submit_command(
             ),
         ) from exc
 
+    except ModelProviderUnavailableError as exc:
+        logger.warning(
+            "Model provider unavailable request_id=%s",
+            request.state.request_id,
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Model provider is temporarily unavailable. "
+                "Please retry later."
+            ),
+        ) from exc
+
     except (RuntimeError, ValueError) as exc:
         logger.warning(
             "Planning rejected request_id=%s",
@@ -240,7 +256,7 @@ async def get_audit(
 
         return {"items": items}
 
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
         logger.exception(
             "Audit retrieval failed request_id=%s",
             request.state.request_id,
@@ -249,4 +265,4 @@ async def get_audit(
         raise HTTPException(
             status_code=503,
             detail="Audit records are temporarily unavailable.",
-        )
+        ) from exc

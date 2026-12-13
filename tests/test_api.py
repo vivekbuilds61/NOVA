@@ -1,6 +1,7 @@
 
 import pytest
 import sqlite3
+from nova.infrastructure.model_router import ModelProviderUnavailableError
 
 from fastapi.testclient import TestClient
 
@@ -46,6 +47,14 @@ class TimeoutRouter:
 
     async def create_plan(self, command, context):
         raise TimeoutError("Provider request timed out")
+
+class UnavailableRouter:
+    provider_name = "mock"
+
+    async def create_plan(self, command, context):
+        raise ModelProviderUnavailableError(
+            "Internal provider failure details"
+        )
 
 
 
@@ -233,3 +242,30 @@ def test_model_provider_timeout_returns_http_504(api_client):
     assert response.json() == {
         "detail": "Model provider timed out. Please retry later."
     }
+
+
+def test_model_provider_unavailable_returns_http_503(api_client):
+    app.state.command_service = CommandService(
+        UnavailableRouter(),
+        app.state.audit,
+    )
+
+    response = api_client.post(
+        "/api/v1/commands",
+        json={
+            "command": "Research AI agent frameworks",
+            "autonomy": "mixed",
+            "context": {},
+        },
+    )
+
+    assert response.status_code == 503
+
+    assert response.json() == {
+        "detail": (
+            "Model provider is temporarily unavailable. "
+            "Please retry later."
+        )
+    }
+
+    assert "Internal provider failure details" not in response.text
