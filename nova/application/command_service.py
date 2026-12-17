@@ -15,9 +15,10 @@ class AuditPersistenceError(Exception):
 
 
 class CommandService:
-    def __init__(self, router, audit):
+    def __init__(self, router, audit, dispatcher=None):
         self.router = router
         self.audit = audit
+        self.dispatcher = dispatcher
 
     async def handle(self, request, request_id):
         command_id = str(uuid4())
@@ -27,6 +28,7 @@ class CommandService:
             request.context,
         )
 
+        # Apply security policy before any agent dispatch.
         plan, reasons = evaluate_plan(
             plan,
             request.autonomy,
@@ -42,6 +44,11 @@ class CommandService:
             if approval
             else "planned"
         )
+
+        # Dispatch only after policy evaluation.
+        # The dispatcher skips actions requiring approval.
+        if self.dispatcher is not None:
+            await self.dispatcher.dispatch(plan)
 
         audit_plan = redact_sensitive_data(
             plan.model_dump(mode="json")

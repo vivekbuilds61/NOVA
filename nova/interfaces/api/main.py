@@ -23,6 +23,8 @@ from nova.infrastructure.model_router import (
 )
 from nova.interfaces.api.dependencies import verify_api_key
 from nova.interfaces.api.middleware import RequestBodyLimitMiddleware
+from nova.agents.factory import create_agent_registry
+from nova.application.agent_dispatcher import AgentDispatcher
 
 
 settings = get_settings()
@@ -35,24 +37,39 @@ logging.basicConfig(
 logger = logging.getLogger("nova.api")
 
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     audit = AuditRepository(settings.database_path)
     router = HybridModelRouter(settings)
 
+    # Initialize specialist agents.
+    agent_registry = create_agent_registry()
+    agent_dispatcher = AgentDispatcher(agent_registry)
+
+    # Store application dependencies.
     app.state.settings = settings
     app.state.audit = audit
-    app.state.command_service = CommandService(router, audit)
+    app.state.agent_registry = agent_registry
+    app.state.agent_dispatcher = agent_dispatcher
+
+    app.state.command_service = CommandService(
+        router,
+        audit,
+        dispatcher=agent_dispatcher,
+    )
 
     logger.info(
-        "NOVA started env=%s provider=%s phase=1",
+        "NOVA started env=%s provider=%s phase=1 agents=%s",
         settings.env,
         settings.model_provider,
+        agent_registry.list_agent_ids(),
     )
 
     yield
 
     logger.info("NOVA shutdown")
+
 
 
 app = FastAPI(
